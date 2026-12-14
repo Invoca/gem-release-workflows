@@ -1,0 +1,89 @@
+# Reusable workflow: publish a gem to rubygems.org with trusted publishing.
+# See README.md for the caller workflow and one-time setup.
+name: Gem release
+
+on:
+  workflow_call:
+    inputs:
+      ruby-version:
+        description: >-
+          Ruby version for ruby/setup-ruby. "default" uses the caller's
+          .ruby-version or .tool-versions if present, else the latest stable Ruby.
+        type: string
+        required: false
+        default: default
+
+permissions: {}
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write   # push the version tag and create the GitHub Release
+      id-token: write   # rubygems.org trusted publishing
+    steps:
+      - name: Check out the caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Bundler must not rewrite a committed Gemfile.lock during install, or
+      # `rake release` refuses to run on a dirty tree. Freeze only when a
+      # lockfile is committed; gems without one resolve fresh and stay clean.
+      - name: Freeze Bundler when a Gemfile.lock is committed
+        run: |
+          if git ls-files --error-unmatch Gemfile.lock > /dev/null 2>&1; then
+            echo "BUNDLE_FROZEN=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: ${{ inputs.ruby-version }}
+          bundler-cache: true
+
+      - name: Check gemspec and existing release
+        id: check
+        run: |
+          set -euo pipefail
+          version=$(ruby -e '
+            files = Dir["*.gemspec"]
+            abort "expected exactly one *.gemspec in the repository root, found #{files.size}" unless files.size == 1
+            spec = Gem::Specification.load(files.first) or abort "could not load #{files.first}"
+            host = spec.metadata["allowed_push_host"]
+            abort "allowed_push_host must be exactly https://rubygems.org (got #{host.inspect})" unless host == "https://rubygems.org"
+            puts spec.version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "Tag v$version already exists on origin; nothing to release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Same check Bundler's release task makes (git diff, git diff --cached),
+      # run early so the failure is explained clearly.
+      - name: Verify the working tree is clean
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          if ! git diff --quiet || ! git diff --cached --quiet; then
+            echo "::error::Tracked files changed during setup, so rake release would refuse to run. Changed files:"
+            git status --porcelain --untracked-files=no
+            exit 1
+          fi
+
+      - name: Publish to rubygems.org
+        if: steps.check.outputs.skip != 'true'
+        uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
+
+      - name: Create the GitHub Release
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          args=(--generate-notes)
+          if [[ "$VERSION" =~ [A-Za-z] ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "v$VERSION" "${args[@]}"
