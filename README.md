@@ -6,8 +6,12 @@ No API key or other secret is stored anywhere.
 
 A release starts when a reviewed PR that bumps the gem's version merges to the
 default branch. The workflow sees a version with no matching `v<version>` tag,
-publishes the gem, tags the commit, and creates a GitHub Release. A merge
-without a version bump does nothing.
+publishes the gem and tags the commit. A merge without a version bump does
+nothing.
+
+It does not create a GitHub Release. Nothing at Invoca reads gem Releases, and
+they only copied the CHANGELOG entry, which many gems don't have. The
+`v<version>` tag is the release record.
 
 ## What the workflow does
 
@@ -25,10 +29,6 @@ Job `release`, in the `release` environment, on `ubuntu-latest`:
 6. Runs `rubygems/release-gem`, which gets a short-lived rubygems.org
    credential and runs `rake release` (build, push the `v<version>` tag, push
    the gem).
-7. Runs `gh release create v<version> --generate-notes`, adding `--prerelease`
-   when the version contains a letter (for example `1.4.0.pre.1`). A tag pushed
-   with the workflow token does not trigger other workflows, so the Release is
-   created here.
 
 The gem needs Bundler's release tasks: its `Rakefile` must contain
 `require "bundler/gem_tasks"`.
@@ -76,8 +76,8 @@ jobs:
   release:
     uses: Invoca/gem-release-workflows/.github/workflows/gem-release.yml@v1
     permissions:
-      contents: write
-      id-token: write
+      contents: write   # push the v<version> tag
+      id-token: write   # rubygems.org trusted publishing
 ```
 
 To choose a Ruby version, add `with: { ruby-version: "3.3" }` under `uses`.
@@ -117,9 +117,9 @@ filter is the other half.
 ### 4. Remove the old release workflow
 
 Delete the gem's old `gem_release.yml` (the one that fires on `v*` tags and
-creates a GitHub Release). This workflow creates the Release itself; leaving
-both in place would try to create it twice. Update the README's release
-instructions to "bump the version and merge".
+creates a GitHub Release). GitHub Releases are no longer created for gems.
+Update the README's release instructions to "bump the version and merge"; a
+CHANGELOG entry is optional.
 
 ## Versioning of this workflow
 
@@ -127,7 +127,8 @@ instructions to "bump the version and merge".
 - `v1` is a moving major tag that always points at the latest `v1.x.y`.
   Callers pin `@v1`.
 - Backward-compatible fixes and new optional inputs ship as a new `v1.x.y` and
-  move `v1`. Anything that changes required permissions, required inputs, or
+  move `v1`. (v1.1.0 stopped creating GitHub Releases; no caller used them, so
+  it shipped under `v1`.) Anything that changes required permissions, required inputs, or
   behavior callers could notice ships as `v2`.
 - Moving `v1` is a deliberate, reviewed step: merge to `main`, tag `v1.x.y`,
   then `git tag -f v1 v1.x.y && git push -f origin v1`.
