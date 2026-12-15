@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     permissions:
-      contents: write   # push the version tag and create the GitHub Release
+      contents: write   # rake release pushes the v<version> tag
       id-token: write   # rubygems.org trusted publishing
     steps:
       - name: Check out the caller repository
@@ -75,15 +75,3 @@ jobs:
       - name: Publish to rubygems.org
         if: steps.check.outputs.skip != 'true'
         uses: rubygems/release-gem@2654a0fe0dc39725c07fe84d7fe863a084f2424e # v1.5.0
-
-      - name: Create the GitHub Release
-        if: steps.check.outputs.skip != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.check.outputs.version }}
-        run: |
-          args=(--generate-notes)
-          if [[ "$VERSION" =~ [A-Za-z] ]]; then
-            args+=(--prerelease)
-          fi
-          gh release create "v$VERSION" "${args[@]}"
