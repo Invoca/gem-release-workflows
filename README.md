@@ -74,13 +74,21 @@ on:
 permissions: {}
 jobs:
   release:
-    uses: Invoca/gem-release-workflows/.github/workflows/gem-release.yml@v1
+    uses: Invoca/gem-release-workflows/.github/workflows/gem-release.yml@7f290f87149fb3f7c31735930a881ac7c71b03d2 # v1.1.0
     permissions:
       contents: write   # push the v<version> tag
       id-token: write   # rubygems.org trusted publishing
 ```
 
 To choose a Ruby version, add `with: { ruby-version: "3.3" }` under `uses`.
+
+**Pin by full commit SHA, never by tag.** Tags (including `v1.1.0`) can be
+moved or recreated by anyone with write access to this repo, so a tag pin
+would silently run whatever the tag points at today. A full 40-character
+commit SHA names exact, reviewed content. Keep the version as a trailing
+comment (`# v1.1.0`) so people and Dependabot can tell which release it is.
+Look up a release's commit with
+`git ls-remote https://github.com/Invoca/gem-release-workflows 'refs/tags/v1.1.0^{}'`.
 
 ### 2. Create the `release` environment (repo admin)
 
@@ -123,15 +131,22 @@ CHANGELOG entry is optional.
 
 ## Versioning of this workflow
 
-- Tags `v1.0.0`, `v1.1.0`, and so on are immutable releases.
-- `v1` is a moving major tag that always points at the latest `v1.x.y`.
-  Callers pin `@v1`.
+- Tags `v1.0.0`, `v1.1.0`, and so on name releases. `v1` is a moving major
+  tag that points at the latest `v1.x.y`.
+- **Tags are a convenience only.** Callers pin the release's full commit SHA
+  with the version as a comment (`@<sha> # v1.1.0`), never `@v1` or `@v1.x.y`.
+  Moving `v1` therefore changes no caller; each caller moves to a new release
+  through its own reviewed PR (Dependabot's `github-actions` updates can do
+  this, see below).
 - Backward-compatible fixes and new optional inputs ship as a new `v1.x.y` and
   move `v1`. (v1.1.0 stopped creating GitHub Releases; no caller used them, so
   it shipped under `v1`.) Anything that changes required permissions, required inputs, or
   behavior callers could notice ships as `v2`.
 - Moving `v1` is a deliberate, reviewed step: merge to `main`, tag `v1.x.y`,
   then `git tag -f v1 v1.x.y && git push -f origin v1`.
+- To keep callers current, a gem repo can enable Dependabot version updates
+  for `package-ecosystem: github-actions`; it updates SHA pins that carry a
+  version comment, including reusable-workflow `uses:` lines.
 
 ## Testing a change on one gem
 
