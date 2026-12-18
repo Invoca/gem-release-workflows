@@ -204,21 +204,9 @@ Invoca/multi_track  multi_track master,v0.x-master
 A bulk run keeps going after a failure, prints a summary at the end, and exits
 non-zero if any repository failed.
 
-A gem that is not on rubygems.org yet needs a *pending* trusted publisher:
-
-```sh
-bin/setup-trusted-publishing Invoca/new_gem --pending
-```
-
-Without `--pending`, the script also falls back to a pending trusted publisher
-when rubygems.org answers HTTP 404 because the gem does not exist yet. A
-pending trusted publisher expires 12 hours after it is created unless the gem
-is pushed before then.
-
-If rubygems.org does not offer the pending trusted publisher API, the script
-says so and fails that gem. Create the pending trusted publisher on your
-rubygems.org profile page instead, as described in the
-[trusted publishing guide](https://guides.rubygems.org/trusted-publishing/).
+Brand-new gems that are not on rubygems.org yet use the rubygems.org web UI for
+[pending trusted publishers](https://rubygems.org/profile/oidc/pending_trusted_publishers);
+the script fails such a gem with a pointer there.
 
 Other options:
 

@@ -97,7 +97,6 @@ module TrustedPublishingSetup
 
   class SetupTest < Minitest::Test
     TP_PATH = "/api/v1/gems/my_gem/trusted_publishers"
-    PENDING_PATH = "/api/v1/oidc/pending_trusted_publishers"
 
     def run_cli(argv, gh: FakeGh.new, rg: FakeRubyGems.new, env: { "RUBYGEMS_API_KEY" => "k", "RUBYGEMS_OTP" => "123456" },
                 stdin: StringIO.new)
@@ -115,7 +114,7 @@ module TrustedPublishingSetup
       code, out, = run_cli(["--help"])
       assert_equal 0, code
       assert_includes out, "Usage: setup-trusted-publishing"
-      assert_includes out, "--pending"
+      refute_includes out, "--pending"
     end
 
     def test_no_repos_is_usage_error
@@ -267,15 +266,6 @@ module TrustedPublishingSetup
       assert_includes out, '"environment":"release"'
     end
 
-    def test_dry_run_pending
-      code, out, = run_cli(["Invoca/my_gem", "--dry-run", "--pending", "--skip-github"])
-      assert_equal 0, code, out
-      assert_includes out, "[dry-run] RubyGems: would POST https://rubygems.org/api/v1/oidc/pending_trusted_publishers"
-      assert_includes out, '"rubygem_name":"my_gem"'
-    end
-
-    # ------------------------------------------------ GitHub
-
     def test_creates_environment_and_default_branch_policy
       gh = FakeGh.new(default_branch: "master")
       code, out, = run_cli(["Invoca/my_gem", "--skip-rubygems"], gh: gh)
@@ -423,34 +413,19 @@ module TrustedPublishingSetup
       refute_includes out + err, "typed-key"
     end
 
-    def test_404_falls_back_to_pending
-      rg = FakeRubyGems.new
-                      .stub("POST", TP_PATH, 404, "This rubygem could not be found.")
-                      .stub("POST", PENDING_PATH, 201, {})
+    def test_404_gem_missing_fails_with_web_ui_pointer
+      rg = FakeRubyGems.new.stub("POST", TP_PATH, 404, "This rubygem could not be found.")
       code, out, = run_cli(["Invoca/my_gem", "--skip-github"], rg: rg)
-      assert_equal 0, code, out
-      pending = rg.posts.last
-      assert_equal PENDING_PATH, pending[:path]
-      assert_equal "my_gem", pending[:body]["rubygem_name"]
-      assert_equal "gem-release.yml", pending[:body].dig("trusted_publisher", "workflow_filename")
-      assert_includes out, "expires 12 hours"
-    end
-
-    def test_pending_flag_skips_gem_endpoint
-      rg = FakeRubyGems.new.stub("POST", PENDING_PATH, 201, {})
-      code, out, = run_cli(["Invoca/my_gem", "--skip-github", "--pending"], rg: rg)
-      assert_equal 0, code, out
-      assert_equal [PENDING_PATH], rg.posts.map { |r| r[:path] }
-      assert_includes out, "PENDING trusted publisher"
-      assert_includes out, "expires 12 hours"
-    end
-
-    def test_pending_endpoint_unavailable
-      rg = FakeRubyGems.new.stub("POST", PENDING_PATH, 404, "<!DOCTYPE html><title>Page not found | RubyGems.org")
-      code, out, = run_cli(["Invoca/my_gem", "--skip-github", "--pending"], rg: rg)
       assert_equal 1, code
-      assert_includes out, "pending trusted publisher API"
-      assert_includes out, "not available"
+      assert_equal 1, rg.requests.size
+      assert_includes out, "my_gem is not on rubygems.org (HTTP 404)"
+      assert_includes out, "https://rubygems.org/profile/oidc/pending_trusted_publishers"
+    end
+
+    def test_pending_option_removed
+      code, _, err = run_cli(["Invoca/my_gem", "--pending"])
+      assert_equal 2, code
+      assert_includes err, "invalid option: --pending"
     end
 
     def test_bulk_continues_after_failure

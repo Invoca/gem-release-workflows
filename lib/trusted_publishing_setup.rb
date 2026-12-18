@@ -31,6 +31,7 @@ module TrustedPublishingSetup
   DEFAULT_WORKFLOW_FILENAME = "gem-release.yml"
   DEFAULT_ENVIRONMENT = "release"
   RUBYGEMS_HOST = "https://rubygems.org"
+  PENDING_PUBLISHERS_URL = "https://rubygems.org/profile/oidc/pending_trusted_publishers"
   PUBLISHER_TYPE = "OIDC::TrustedPublisher::GitHubAction"
 
   class Error < StandardError; end
@@ -102,7 +103,6 @@ module TrustedPublishingSetup
         workflow_filename: DEFAULT_WORKFLOW_FILENAME,
         environment: DEFAULT_ENVIRONMENT,
         dry_run: false,
-        pending: false,
         skip_github: false,
         skip_rubygems: false,
         file: nil,
@@ -124,7 +124,6 @@ module TrustedPublishingSetup
         end
         o.on("--file PATH", "Bulk list: one `owner/repo [gem_name] [branch1,branch2]` per line") { |v| options[:file] = v }
         o.on("--dry-run", "Print the actions without writing anything or asking for secrets") { options[:dry_run] = true }
-        o.on("--pending", "Register a pending trusted publisher (gem not yet on rubygems.org)") { options[:pending] = true }
         o.on("--skip-github", "Do not touch the GitHub environment") { options[:skip_github] = true }
         o.on("--skip-rubygems", "Do not touch rubygems.org") { options[:skip_rubygems] = true }
         o.on("--workflow-repo OWNER/REPO", "Reusable workflow repository (default: #{DEFAULT_WORKFLOW_REPO})") do |v|
@@ -320,49 +319,20 @@ module TrustedPublishingSetup
       prefix = @options[:dry_run] ? "[dry-run] " : ""
 
       if @options[:dry_run]
-        path = @options[:pending] ? "/api/v1/oidc/pending_trusted_publishers" : "/api/v1/gems/#{@target.gem}/trusted_publishers"
-        dry_body = @options[:pending] ? { "rubygem_name" => @target.gem }.merge(body) : body
-        @out.puts "   [dry-run] RubyGems: would POST #{RUBYGEMS_HOST}#{path}"
-        @out.puts "   [dry-run]   #{JSON.generate(dry_body)}"
-        unless @options[:pending]
-          @out.puts "   [dry-run]   (if the gem does not exist yet, would POST " \
-                    "#{RUBYGEMS_HOST}/api/v1/oidc/pending_trusted_publishers instead)"
-        end
+        @out.puts "   [dry-run] RubyGems: would POST #{RUBYGEMS_HOST}/api/v1/gems/#{@target.gem}/trusted_publishers"
+        @out.puts "   [dry-run]   #{JSON.generate(body)}"
         return
       end
 
-      outcome = if @options[:pending]
-                  @rubygems.create_pending(@target.gem, body)
-                else
-                  @rubygems.create(@target.gem, body)
-                end
-
-      case outcome
+      case @rubygems.create(@target.gem, body)
       when :created
         @out.puts "   #{prefix}RubyGems: registered trusted publisher for #{@target.gem}"
       when :exists
         @out.puts "   RubyGems: trusted publisher for #{@target.gem} already configured"
-      when :pending_created
-        @out.puts "   RubyGems: registered PENDING trusted publisher for #{@target.gem}"
-        pending_note
-      when :pending_exists
-        @out.puts "   RubyGems: pending trusted publisher for #{@target.gem} already configured"
-        pending_note
       when :gem_missing
-        @out.puts "   RubyGems: #{@target.gem} is not on rubygems.org yet; registering a pending trusted publisher"
-        case @rubygems.create_pending(@target.gem, body)
-        when :pending_created
-          @out.puts "   RubyGems: registered PENDING trusted publisher for #{@target.gem}"
-        when :pending_exists
-          @out.puts "   RubyGems: pending trusted publisher for #{@target.gem} already configured"
-        end
-        pending_note
+        raise Error, "RubyGems: #{@target.gem} is not on rubygems.org (HTTP 404). For a new gem, create a " \
+                     "pending trusted publisher at #{PENDING_PUBLISHERS_URL}"
       end
-    end
-
-    def pending_note
-      @out.puts "   RubyGems: note: a pending trusted publisher expires 12 hours after it is created " \
-                "unless the gem is pushed before then"
     end
   end
 
@@ -530,25 +500,6 @@ module TrustedPublishingSetup
       end
     end
 
-    # => :pending_created or :pending_exists
-    def create_pending(gem, body)
-      payload = { "rubygem_name" => gem }.merge(body)
-      res = request_with_otp_retry("POST", "/api/v1/oidc/pending_trusted_publishers", payload)
-      case res.code
-      when 200, 201 then :pending_created
-      when 404
-        raise Error, "RubyGems: the pending trusted publisher API (POST /api/v1/oidc/pending_trusted_publishers) " \
-                     "is not available (HTTP 404). #{gem} may not exist on rubygems.org yet; create a pending " \
-                     "trusted publisher on your rubygems.org profile page instead"
-      when 422
-        return :pending_exists if already_configured?(res) || pending_listed?(gem, body)
-
-        raise Error, "RubyGems: could not register pending trusted publisher for #{gem} (HTTP 422): #{describe(res)}"
-      else
-        raise Error, "RubyGems: could not register pending trusted publisher for #{gem} (HTTP #{res.code}): #{describe(res)}"
-      end
-    end
-
     private
 
     def escape(value)
@@ -658,15 +609,6 @@ module TrustedPublishingSetup
       list = res.json
       list = list["trusted_publishers"] if list.is_a?(Hash)
       Array(list).any? { |entry| same_publisher?(entry, body) }
-    end
-
-    def pending_listed?(gem, body)
-      res = request("GET", "/api/v1/oidc/pending_trusted_publishers", nil)
-      return false unless res.code == 200
-
-      list = res.json
-      list = list["pending_trusted_publishers"] if list.is_a?(Hash)
-      Array(list).any? { |entry| entry["rubygem_name"] == gem && same_publisher?(entry, body) }
     end
 
     def same_publisher?(entry, body)
