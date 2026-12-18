@@ -121,6 +121,105 @@ creates a GitHub Release). GitHub Releases are no longer created for gems.
 Update the README's release instructions to "bump the version and merge"; a
 CHANGELOG entry is optional.
 
+## Scripted setup: `bin/setup-trusted-publishing`
+
+`bin/setup-trusted-publishing` does steps 2 and 3 above from the command line.
+It is written in Ruby with only the standard library, and it uses the GitHub
+CLI (`gh`) for GitHub API calls, so log in first with `gh auth login`. You need
+admin access to each gem repository to manage its environments.
+
+For each repository it:
+
+1. Creates the `release` environment, or updates it, so that only selected
+   branches can deploy to it: `PUT repos/{owner}/{repo}/environments/release`
+   with `custom_branch_policies: true`.
+2. Adds a deployment branch policy for each release branch that doesn't have
+   one yet. Existing policies are never removed.
+3. Registers the rubygems.org GitHub Actions trusted publisher for the gem,
+   with the workflow file `gem-release.yml`, the workflow repository
+   `Invoca/gem-release-workflows`, and the environment `release`.
+
+Every step is idempotent, so re-running the script on a gem that is already set
+up changes nothing.
+
+### Before you run it
+
+- **RubyGems API key:** create a key on rubygems.org with the
+  **Configure Trusted Publishers** scope. The script reads it from the
+  `RUBYGEMS_API_KEY` environment variable. If that isn't set, it asks for the
+  key with a hidden prompt. The key is never accepted as a command-line flag
+  and never printed.
+- **MFA:** if your rubygems.org account uses multi-factor authentication, the
+  script sends a one-time code in the `OTP` header. It reads the code from
+  `RUBYGEMS_OTP`, or asks for it. If rubygems.org rejects the code (HTTP 401),
+  for example because it expired during a bulk run, the script asks once for a
+  fresh 6-digit code and retries that request. It uses the new code for the
+  rest of the run.
+- Use `--dry-run` first. It prints every GitHub and rubygems.org action it
+  would take, makes no writes, and never asks for the API key or an MFA code.
+  It does make read-only GitHub API calls to find gem names, default branches,
+  and existing environments.
+
+### Examples
+
+One gem, using the repository's default branch:
+
+```sh
+bin/setup-trusted-publishing Invoca/my_gem --dry-run
+bin/setup-trusted-publishing Invoca/my_gem
+```
+
+A bare repository name uses the owner `Invoca`; change it with `--owner`.
+
+A gem with more than one release branch, for example `master` and
+`v0.x-master`:
+
+```sh
+bin/setup-trusted-publishing Invoca/my_gem --branches master,v0.x-master
+```
+
+If the gem name differs from the repository name, pass `--gem NAME`. Otherwise
+the script reads the name from the repository's single root `*.gemspec`, and
+falls back to the repository name if there is no gemspec. If there is more than
+one root gemspec, it stops and asks for `--gem`.
+
+Several gems at once, either as arguments or from a file:
+
+```sh
+bin/setup-trusted-publishing Invoca/gem_a Invoca/gem_b other-org/gem_c
+bin/setup-trusted-publishing --file gems.txt --dry-run
+bin/setup-trusted-publishing --file gems.txt
+```
+
+The file has one entry per line: `owner/repo [gem_name] [branch1,branch2]`.
+Blank lines and `#` comments are ignored:
+
+```text
+# owner/repo        [gem_name]  [branches]
+Invoca/gem_a
+Invoca/tools_repo   ruby_tools
+Invoca/multi_track  multi_track master,v0.x-master
+```
+
+A bulk run keeps going after a failure, prints a summary at the end, and exits
+non-zero if any repository failed.
+
+Brand-new gems that are not on rubygems.org yet use the rubygems.org web UI for
+[pending trusted publishers](https://rubygems.org/profile/oidc/pending_trusted_publishers);
+the script fails such a gem with a pointer there.
+
+Other options:
+
+| Option | Meaning |
+|---|---|
+| `--skip-github` | Only register the rubygems.org trusted publisher. |
+| `--skip-rubygems` | Only set up the GitHub environment and branch policies. |
+| `--environment NAME` | Environment name (default `release`). |
+| `--workflow-repo OWNER/REPO` | Reusable workflow repository (default `Invoca/gem-release-workflows`). |
+| `--workflow-filename NAME` | Reusable workflow file (default `gem-release.yml`). |
+
+The manual instructions in steps 2 and 3 still work if you prefer the web UI.
+
 ## Versioning of this workflow
 
 - Tags `v1.0.0`, `v1.1.0`, and so on are immutable releases.
@@ -151,7 +250,8 @@ app's Gemfile at the branch with `gem "name", git: ..., branch: ...` instead.
 ## Development
 
 Pull requests run [actionlint](https://github.com/rhysd/actionlint) on the
-workflows. Run it locally with `actionlint` from the repo root. Keep every
+workflows. Run it locally with `actionlint` from the repo root. They also run the setup script's tests; run them locally with
+`ruby -Itest test/trusted_publishing_setup_test.rb`. Keep every
 third-party action pinned to a full commit SHA.
 
 ## License
