@@ -1,0 +1,6 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative "../lib/trusted_publishing_setup"
+
+exit TrustedPublishingSetup::CLI.new(ARGV).run
